@@ -15,12 +15,14 @@ stages:
       - params.yaml
     outs:
       - data/processed/train.csv
+      - data/processed/validation.csv
       - data/processed/test.csv
 
   validate:
     cmd: python -m src.data.validate
     deps:
       - data/processed/train.csv
+      - data/processed/validation.csv
       - data/processed/test.csv
       - src/data/validate.py
     outs:
@@ -30,9 +32,12 @@ stages:
     cmd: python -m src.models.train
     deps:
       - data/processed/train.csv
+      - data/processed/validation.csv
       - data/processed/test.csv
       - src/models/train.py
       - src/models/evaluate.py
+      - src/models/features.py
+      - src/models/threshold.py
       - params.yaml
     params:
       - model

@@ -10,10 +10,12 @@ model:
 
 training:
   test_size: 0.2
-  threshold: 0.5
+  validation_size: 0.2
+  target_recall: 0.8
 
 metrics:
-  minimum_f1: 0.5
+  minimum_average_precision: 0.3
+  minimum_recall: 0.5
 
 monitoring:
   psi_threshold: 0.25

@@ -1,4 +1,3 @@
-import json
 import os
 from contextlib import asynccontextmanager
 
@@ -9,7 +8,7 @@ from prometheus_client import Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
-from src.config import FEATURES, metadata_path, model_path
+from src.config import model_path
 
 PREDICTIONS = Counter("fraud_predictions_total", "Scored transactions", ["decision"])
 LATENCY = Histogram("fraud_predict_seconds", "Prediction latency")
@@ -42,12 +41,15 @@ def load_artifacts() -> None:
     path = model_path()
     if not path.exists():
         raise FileNotFoundError(path)
-    STATE["model"] = joblib.load(path)
-    meta = {}
-    if metadata_path().exists():
-        meta = json.loads(metadata_path().read_text(encoding="utf-8"))
-    STATE["threshold"] = float(os.getenv("FRAUD_THRESHOLD", meta.get("threshold", 0.5)))
-    STATE["run_id"] = meta.get("run_id")
+    bundle = joblib.load(path)
+    if not isinstance(bundle, dict) or "pipeline" not in bundle:
+        raise RuntimeError("model.joblib must be a training bundle")
+    STATE["model"] = bundle["pipeline"]
+    STATE["features"] = list(bundle["features"])
+    stored_threshold = bundle["threshold"]
+    STATE["threshold"] = float(os.getenv("FRAUD_THRESHOLD", stored_threshold))
+    STATE["run_id"] = bundle.get("run_id")
+    STATE["data_version"] = bundle.get("data_version")
 
 
 @asynccontextmanager
@@ -80,7 +82,8 @@ def metrics():
 def predict(transaction: Transaction):
     if "model" not in STATE:
         raise HTTPException(status_code=503, detail="model not loaded")
-    frame = pd.DataFrame([{name: getattr(transaction, name) for name in FEATURES}])
+    columns = STATE["features"]
+    frame = pd.DataFrame([{name: getattr(transaction, name) for name in columns}])
     with LATENCY.time():
         probability = float(STATE["model"].predict_proba(frame)[0, 1])
     is_fraud = probability >= STATE["threshold"]

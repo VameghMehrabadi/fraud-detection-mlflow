@@ -45,7 +45,7 @@ def validate_files() -> None:
     if raw.exists():
         reports.append(validate_frame(pd.read_csv(raw), "raw"))
 
-    for split in ("train", "test"):
+    for split in ("train", "validation", "test"):
         path = ROOT / "data" / "processed" / f"{split}.csv"
         if path.exists():
             reports.append(validate_frame(pd.read_csv(path), split))

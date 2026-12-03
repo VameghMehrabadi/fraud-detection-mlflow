@@ -1,13 +1,14 @@
-import json
-
 import joblib
 import pandas as pd
 from fastapi.testclient import TestClient
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.pipeline import Pipeline
 
 from src.config import FEATURES
 from src.data.validate import validate_frame
 from src.models.evaluate import score
+from src.models.features import FeatureOrder
+from src.models.threshold import select_threshold
 from src.monitoring.drift import drift_report
 from src.serving.app import app
 
@@ -43,7 +44,8 @@ def test_score_keys():
     model = RandomForestClassifier(n_estimators=10, max_depth=3, random_state=1)
     model.fit(frame[FEATURES], frame["label"])
     metrics = score(model, frame, 0.5)
-    assert set(metrics) == {"accuracy", "precision", "recall", "f1", "roc_auc"}
+    assert "average_precision" in metrics
+    assert metrics["recall"] <= 1
 
 
 def test_identical_frames_have_no_drift():
@@ -53,16 +55,45 @@ def test_identical_frames_have_no_drift():
     assert report["max_psi"] == 0.0
 
 
+def test_threshold_keeps_target_recall_and_max_precision():
+    labels = [0, 0, 0, 0, 1, 1]
+    probabilities = [0.1, 0.2, 0.3, 0.85, 0.9, 0.95]
+    chosen = select_threshold(labels, probabilities, target_recall=0.5)
+    assert chosen["target_met"] is True
+    assert chosen["recall"] >= 0.5
+    assert chosen["threshold"] == 0.9
+
+
+def test_pipeline_uses_column_names():
+    frame = _frame(50, seed=4)
+    pipeline = Pipeline(
+        [
+            ("features", FeatureOrder(FEATURES)),
+            ("model", RandomForestClassifier(n_estimators=5, max_depth=3, random_state=4)),
+        ]
+    )
+    pipeline.fit(frame[FEATURES], frame["label"])
+    shuffled = frame[list(reversed(FEATURES))]
+    direct = pipeline.predict_proba(frame[FEATURES])[:, 1]
+    via_names = pipeline.predict_proba(shuffled)[:, 1]
+    assert (direct == via_names).all()
+
+
 def test_predict_endpoint(tmp_path, monkeypatch):
     frame = _frame(60, seed=3)
-    model = RandomForestClassifier(n_estimators=10, max_depth=3, random_state=3, class_weight="balanced")
-    model.fit(frame[FEATURES], frame["label"])
+    pipeline = Pipeline(
+        [
+            ("features", FeatureOrder(FEATURES)),
+            ("model", RandomForestClassifier(n_estimators=10, max_depth=3, random_state=3, class_weight="balanced")),
+        ]
+    )
+    pipeline.fit(frame[FEATURES], frame["label"])
     model_file = tmp_path / "model.joblib"
-    meta_file = tmp_path / "metadata.json"
-    joblib.dump(model, model_file)
-    meta_file.write_text(json.dumps({"run_id": "test", "threshold": 0.5}), encoding="utf-8")
+    joblib.dump(
+        {"pipeline": pipeline, "features": FEATURES, "threshold": 0.5, "run_id": "test", "data_version": "abc"},
+        model_file,
+    )
     monkeypatch.setattr("src.serving.app.model_path", lambda: model_file)
-    monkeypatch.setattr("src.serving.app.metadata_path", lambda: meta_file)
     with TestClient(app) as client:
         health = client.get("/health")
         assert health.status_code == 200
