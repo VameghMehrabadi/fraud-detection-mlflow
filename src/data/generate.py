@@ -1,46 +1,38 @@
 from pathlib import Path
+
 import pandas as pd
 from sklearn.datasets import make_classification
 
+from src.config import FEATURES, load_params
+
+
 def generate_data():
-    X, y = make_classification(
-        n_samples=2000,
-        n_features=10,
+    params = load_params()["data"]
+    fraud_weight = params["fraud_weight"]
+    features, labels = make_classification(
+        n_samples=params["n_samples"],
+        n_features=len(FEATURES),
         n_informative=6,
         n_redundant=2,
         n_repeated=0,
         n_classes=2,
-        weights=[0.98,0.02],
+        weights=[1 - fraud_weight, fraud_weight],
         flip_y=0.01,
-        random_state=42
+        random_state=params["random_state"],
     )
-    columns = [
-        "amount",
-        "distance",
-        "hour",
-        "frequency",
-        "account_age",
-        "merchant_risk",
-        "device_score",
-        "location_score",
-        "velocity",
-        "previous_frauds"
-    ]
 
-    df = pd.DataFrame(X, columns=columns)
-
-    df["amount"] = abs(df["amount"])*100
-    df["distance"] = abs(df["distance"])*100
-    df["hour"]= (abs(df["hour"])* 12).astype(int) % 24
-    df["label"]= y
+    frame = pd.DataFrame(features, columns=FEATURES)
+    frame["amount"] = abs(frame["amount"]) * 100
+    frame["distance"] = abs(frame["distance"]) * 100
+    frame["hour"] = (abs(frame["hour"]) * 12).astype(int) % 24
+    frame["label"] = labels
 
     output = Path("data/raw")
     output.mkdir(parents=True, exist_ok=True)
+    frame.to_csv(output / "transaction.csv", index=False)
+    print(f"Dataset created: {len(frame)} rows")
+    print(frame["label"].value_counts())
 
-    df.to_csv(output / "transaction.csv", index=False)
-
-    print(f"Dataset Created : {len(df)} rows")
-    print(df["label"].value_counts())
 
 if __name__ == "__main__":
     generate_data()

@@ -1,142 +1,77 @@
-
-from pathlib import Path
+import json
+import logging
 
 import joblib
 import mlflow
 import mlflow.sklearn
 import pandas as pd
-import yaml
-
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import (
-    accuracy_score,
-    precision_score,
-    recall_score,
-    f1_score,
-    roc_auc_score
-)
 
-FEATURES = [
-    "amount",
-    "distance",
-    "hour",
-    "frequency",
-    "account_age",
-    "merchant_risk",
-    "device_score",
-    "location_score",
-    "velocity",
-    "previous_frauds"
-]
+from src.config import FEATURES, load_params, metadata_path, model_path, tracking_uri
+from src.models.evaluate import score
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+log = logging.getLogger("train")
 
 
-def train():
-
-    # Load parameters
-    with open("params.yaml", "r") as f:
-        params = yaml.safe_load(f)
-
-    # Load datasets
-    train_df = pd.read_csv("data/processed/train.csv")
-    test_df = pd.read_csv("data/processed/test.csv")
-
-    X_train = train_df[FEATURES]
-    y_train = train_df["label"]
-
-    X_test = test_df[FEATURES]
-    y_test = test_df["label"]
-
-    # Model parameters
+def train() -> dict:
+    params = load_params()
     model_params = params["model"]
     threshold = params["training"]["threshold"]
     minimum_f1 = params["metrics"]["minimum_f1"]
 
-    # Initialize model
+    train_df = pd.read_csv("data/processed/train.csv")
+    test_df = pd.read_csv("data/processed/test.csv")
+
     model = RandomForestClassifier(
         n_estimators=model_params["n_estimators"],
         max_depth=model_params["max_depth"],
         random_state=model_params["random_state"],
         class_weight="balanced",
-        n_jobs=-1
+        n_jobs=-1,
     )
 
-    # MLflow configuration
-    mlflow.set_tracking_uri("http://127.0.0.1:5000")
+    mlflow.set_tracking_uri(tracking_uri())
     mlflow.set_experiment("fraud_detection")
 
-    with mlflow.start_run():
+    with mlflow.start_run() as run:
+        model.fit(train_df[FEATURES], train_df["label"])
+        metrics = score(model, test_df, threshold)
 
-        # Train model
-        model.fit(X_train, y_train)
-
-        # Predictions
-        probabilities = model.predict_proba(X_test)[:, 1]
-        predictions = (probabilities >= threshold).astype(int)
-
-        # Calculate metrics
-        metrics = {
-            "accuracy": accuracy_score(y_test, predictions),
-
-            "precision": precision_score(
-                y_test, predictions, zero_division=0
-            ),
-
-            "recall": recall_score(
-                y_test, predictions, zero_division=0
-            ),
-
-            "f1": f1_score(
-                y_test, predictions, zero_division=0
-            ),
-
-            "roc_auc": roc_auc_score(
-                y_test, probabilities
-            )
-        }
-
-        # Log parameters
         mlflow.log_params(model_params)
         mlflow.log_param("threshold", threshold)
-
-        # Log metrics
+        mlflow.log_param("class_weight", "balanced")
         mlflow.log_metrics(metrics)
+        mlflow.log_artifact("params.yaml")
 
-        # Quality check
-        if metrics["f1"] < minimum_f1:
+        passed = metrics["f1"] >= minimum_f1
+        mlflow.set_tag("quality_check", "passed" if passed else "failed")
 
-            mlflow.set_tag("quality_check", "failed")
-
+        if not passed:
             raise ValueError(
-                f"F1 score is below required threshold: "
-                f"{metrics['f1']:.4f} "
-                f"(minimum: {minimum_f1})"
+                f"F1 {metrics['f1']:.4f} is below the required minimum {minimum_f1}"
             )
 
-        # Create models directory
-        Path("models").mkdir(exist_ok=True)
+        destination = model_path()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(model, destination)
 
-        # Save model locally
-        joblib.dump(model, "models/model.joblib")
+        metadata = {
+            "run_id": run.info.run_id,
+            "features": FEATURES,
+            "threshold": threshold,
+            "metrics": metrics,
+        }
+        metadata_path().write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
-        # Log model in MLflow
         mlflow.sklearn.log_model(
             model,
             name="model",
-            input_example=X_train.head(5),
-            skops_trusted_types=[
-                "sklearn.tree._tree.Tree"
-            ]
+            input_example=train_df[FEATURES].head(3),
+            registered_model_name="fraud_detector",
         )
-
-        # Log configuration
-        mlflow.log_artifact("params.yaml")
-
-        # Mark successful training
-        mlflow.set_tag("quality_check", "passed")
-
-        print("Training Completed Successfully!")
-        print("Metrics:")
-        print(metrics)
+        log.info("run=%s metrics=%s", run.info.run_id, metrics)
+        return metrics
 
 
 if __name__ == "__main__":

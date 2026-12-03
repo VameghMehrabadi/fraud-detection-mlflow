@@ -1,6 +1,9 @@
 stages:
   generate:
     cmd: python -m src.data.generate
+    deps:
+      - src/data/generate.py
+      - params.yaml
     outs:
       - data/raw/transaction.csv
 
@@ -8,19 +11,52 @@ stages:
     cmd: python -m src.data.prepare
     deps:
       - data/raw/transaction.csv
+      - src/data/prepare.py
+      - params.yaml
     outs:
       - data/processed/train.csv
       - data/processed/test.csv
+
+  validate:
+    cmd: python -m src.data.validate
+    deps:
+      - data/processed/train.csv
+      - data/processed/test.csv
+      - src/data/validate.py
+    outs:
+      - reports/data_quality.json
+
   train:
     cmd: python -m src.models.train
     deps:
       - data/processed/train.csv
       - data/processed/test.csv
       - src/models/train.py
+      - src/models/evaluate.py
       - params.yaml
     params:
-     - model
-     - training
-     - metrics
+      - model
+      - training
+      - metrics
     outs:
-     - model/model.joblib
+      - models/model.joblib
+      - models/metadata.json
+
+  evaluate:
+    cmd: python -m src.models.evaluate
+    deps:
+      - models/model.joblib
+      - data/processed/test.csv
+      - params.yaml
+    metrics:
+      - reports/metrics.json:
+          cache: false
+
+  drift:
+    cmd: python -m src.monitoring.drift
+    deps:
+      - data/processed/train.csv
+      - data/processed/test.csv
+      - src/monitoring/drift.py
+    outs:
+      - reports/drift.json

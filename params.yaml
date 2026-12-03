@@ -1,3 +1,8 @@
+data:
+  n_samples: 2000
+  random_state: 42
+  fraud_weight: 0.02
+
 model:
   n_estimators: 150
   max_depth: 8
@@ -8,4 +13,7 @@ training:
   threshold: 0.5
 
 metrics:
-  minimum_f1 : 0.5
+  minimum_f1: 0.5
+
+monitoring:
+  psi_threshold: 0.25
