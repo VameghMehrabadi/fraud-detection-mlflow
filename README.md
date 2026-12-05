@@ -12,10 +12,10 @@ Stages are declared in `dvc.yaml` and configured in `params.yaml`.
 | `prepare` | Stratified train, validation, and test split | `data/processed/train.csv`, `data/processed/validation.csv`, `data/processed/test.csv` |
 | `validate` | Check schema, nulls, and class balance | `reports/data_quality.json` |
 | `train` | Fit a feature-ordered pipeline, choose the validation threshold, and log the run | `models/model.joblib`, `models/metadata.json` |
-| `evaluate` | Score the holdout set and enforce minimum F1 | `reports/metrics.json` |
+| `evaluate` | Score the holdout set and enforce average precision and recall | `reports/metrics.json` |
 | `drift` | Compare feature distributions with PSI | `reports/drift.json` |
 
-Training is logged to MLflow under the experiment `fraud_detection`. The saved artifact is one bundle: a scikit-learn pipeline (column order plus the classifier), the decision threshold, feature names, the MLflow run id, and a hash of the three processed splits. The threshold is chosen on the validation split as the highest precision that still reaches `training.target_recall`. A run is registered as `fraud_detector` only when holdout average precision and recall meet `metrics.minimum_average_precision` and `metrics.minimum_recall`. The drift stage fails when the largest feature PSI reaches `monitoring.psi_threshold`.
+Training is logged to MLflow under the experiment `fraud_detection`. The saved artifact is one bundle: a scikit-learn pipeline (column order plus the classifier), the decision threshold, feature names, the MLflow run id, and a hash of the three processed splits. The threshold is chosen on the validation split as the highest precision that still reaches `training.target_recall`. A run is registered as `fraud_detector` with the alias `candidate` only when holdout average precision and recall meet `metrics.minimum_average_precision` and `metrics.minimum_recall`. `python -m src.models.promote` checks that tag and moves the alias `production` to the same version, copying the bundle to `models/production.joblib`. The drift stage fails when the largest feature PSI reaches `monitoring.psi_threshold`.
 
 ## Requirements
 
@@ -60,7 +60,7 @@ set MLFLOW_TRACKING_URI=http://127.0.0.1:5000
 
 ## Scoring service
 
-The API loads `models/model.joblib` and `models/metadata.json`.
+The API loads `models/production.joblib`. Until a candidate is promoted, `/ready` and `/predict` return 503.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

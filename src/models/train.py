@@ -10,7 +10,9 @@ import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.pipeline import Pipeline
 
-from src.config import FEATURES, load_params, metadata_path, model_path, tracking_uri
+from mlflow.tracking import MlflowClient
+
+from src.config import FEATURES, REGISTERED_MODEL, load_params, metadata_path, model_path, tracking_uri
 from src.models.evaluate import score
 from src.models.features import FeatureOrder
 from src.models.threshold import select_threshold
@@ -105,12 +107,14 @@ def train() -> dict:
             json.dumps({key: value for key, value in bundle.items() if key != "pipeline"}, indent=2),
             encoding="utf-8",
         )
-        mlflow.sklearn.log_model(
+        info = mlflow.sklearn.log_model(
             pipeline,
             name="model",
             input_example=train_df[FEATURES].head(3),
-            registered_model_name="fraud_detector",
+            registered_model_name=REGISTERED_MODEL,
         )
+        client = MlflowClient(tracking_uri=tracking_uri())
+        client.set_registered_model_alias(REGISTERED_MODEL, "candidate", info.registered_model_version)
         log.info("run=%s threshold=%.4f metrics=%s", run.info.run_id, threshold, metrics)
         return metrics
 

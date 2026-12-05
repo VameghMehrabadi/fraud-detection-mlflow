@@ -8,7 +8,7 @@ from prometheus_client import Counter, Histogram, generate_latest
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
-from src.config import model_path
+from src.config import production_path
 
 PREDICTIONS = Counter("fraud_predictions_total", "Scored transactions", ["decision"])
 LATENCY = Histogram("fraud_predict_seconds", "Prediction latency")
@@ -32,18 +32,20 @@ class Prediction(BaseModel):
     is_fraud: bool
     threshold: float
     run_id: str | None = None
+    data_version: str | None = None
 
 
 STATE: dict = {}
 
 
 def load_artifacts() -> None:
-    path = model_path()
+    path = production_path()
     if not path.exists():
-        raise FileNotFoundError(path)
+        STATE.clear()
+        return
     bundle = joblib.load(path)
     if not isinstance(bundle, dict) or "pipeline" not in bundle:
-        raise RuntimeError("model.joblib must be a training bundle")
+        raise RuntimeError("production.joblib must be a training bundle")
     STATE["model"] = bundle["pipeline"]
     STATE["features"] = list(bundle["features"])
     stored_threshold = bundle["threshold"]
@@ -93,4 +95,5 @@ def predict(transaction: Transaction):
         is_fraud=is_fraud,
         threshold=STATE["threshold"],
         run_id=STATE.get("run_id"),
+        data_version=STATE.get("data_version"),
     )

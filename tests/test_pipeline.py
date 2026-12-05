@@ -9,6 +9,7 @@ from src.data.validate import validate_frame
 from src.models.evaluate import score
 from src.models.features import FeatureOrder
 from src.models.threshold import select_threshold
+from src.models.promote import require_passed
 from src.monitoring.drift import drift_report
 from src.serving.app import app
 
@@ -46,6 +47,23 @@ def test_score_keys():
     metrics = score(model, frame, 0.5)
     assert "average_precision" in metrics
     assert metrics["recall"] <= 1
+
+
+def test_promote_rejects_failed_candidate():
+    try:
+        require_passed({"quality_check": "failed"})
+    except ValueError as exc:
+        assert "quality check" in str(exc)
+    else:
+        raise AssertionError("expected failure")
+    require_passed({"quality_check": "passed"})
+
+
+def test_ready_without_production_model(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.serving.app.production_path", lambda: tmp_path / "missing.joblib")
+    with TestClient(app) as client:
+        assert client.get("/ready").status_code == 503
+        assert client.post("/predict", json={name: 1.0 for name in FEATURES} | {"hour": 1}).status_code == 503
 
 
 def test_identical_frames_have_no_drift():
@@ -93,7 +111,7 @@ def test_predict_endpoint(tmp_path, monkeypatch):
         {"pipeline": pipeline, "features": FEATURES, "threshold": 0.5, "run_id": "test", "data_version": "abc"},
         model_file,
     )
-    monkeypatch.setattr("src.serving.app.model_path", lambda: model_file)
+    monkeypatch.setattr("src.serving.app.production_path", lambda: model_file)
     with TestClient(app) as client:
         health = client.get("/health")
         assert health.status_code == 200

@@ -29,8 +29,15 @@ def tracking_uri() -> str:
     return os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
 
 
+REGISTERED_MODEL = "fraud_detector"
+
+
 def model_path() -> Path:
     return ROOT / "models" / "model.joblib"
+
+
+def production_path() -> Path:
+    return ROOT / "models" / "production.joblib"
 
 
 def metadata_path() -> Path:
